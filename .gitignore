@@ -5,6 +5,7 @@
 
 # Playwright browser profiles and local browser data
 /.playwright-profile/
+/browser-profile/
 /browser-profiles/
 /playwright/.cache/
 
