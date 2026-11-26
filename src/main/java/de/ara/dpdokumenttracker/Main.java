@@ -1,9 +1,6 @@
 package de.ara.dpdokumenttracker;
 
 import java.io.IOException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.time.Duration;
@@ -16,15 +13,11 @@ import java.util.logging.Logger;
 import java.util.logging.Level;
 import java.util.List;
 import java.time.Instant;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 
 public class Main {
 
 	private static final Logger LOGGER = TrackerLogger.getLogger();
 
-	private static final AppointmentSiteClient APPOINTMENT_SITE_CLIENT =
-			new HttpAppointmentSiteClient();
 
 
 	private static AppointmentStatus previousStatus = null;
@@ -53,9 +46,18 @@ public class Main {
 	
 
 	
-	private static ScheduledExecutorService scheduler;
-
 	public static void main(String[] args) {
+		SiteClientConfig config = SiteClientConfig.load(System.getProperties());
+		if (Boolean.getBoolean("dp.run.once")) {
+			config.withClient(client -> {
+				AvailabilityResult result = client.checkAvailability();
+				String summary = "DIAGNOSTIC | client=" + config.mode() + " | status="
+						+ result.getStatus() + " | dates=" + result.getAvailableDates().size();
+				LOGGER.info(summary);
+				System.out.println(summary);
+			});
+			return;
+		}
 		
 		System.out.println("=== ENVIRONMENT DIAGNOSTICS ===");
 
@@ -79,38 +81,16 @@ public class Main {
 		System.out.println("preferIPv6Addresses: "
 		        + System.getProperty("java.net.preferIPv6Addresses"));
 		
-		try {
-		    InetAddress[] addresses =
-		            InetAddress.getAllByName("munich.pasport.org.ua");
-
-		    for (InetAddress address : addresses) {
-		        System.out.println(
-		                "Resolved: "
-		                + address.getHostAddress()
-		                + " | "
-		                + address.getClass().getSimpleName()
-		        );
-		    }
-
-		} catch (UnknownHostException e) {
-		    System.out.println(
-		            "DNS ERROR: " + e.getMessage()
-		    );
-		}
-		
-
-		scheduler = Executors.newSingleThreadScheduledExecutor();
-
-		scheduler.scheduleWithFixedDelay(Main::safeCheckOnce, 0, 2, TimeUnit.MINUTES);
-
-		//scheduler.scheduleWithFixedDelay(Main::safeCheckOnce, 0, 30, TimeUnit.SECONDS);
+		TrackerMonitor monitor = new TrackerMonitor();
+		Runtime.getRuntime().addShutdownHook(new Thread(monitor::close, "tracker-shutdown"));
+		monitor.start(() -> config.withClient(client -> monitor.repeat(() -> safeCheckOnce(client))));
 
 	}
 	
-	private static void safeCheckOnce() {
+	static void safeCheckOnce(AppointmentSiteClient client) {
 
 		try {
-			checkOnce();
+			checkOnce(client);
 
 		} catch (Exception e) {
 
@@ -119,17 +99,19 @@ public class Main {
 					"Unexpected error in scheduled check", 
 					e
 					);
+			if (!isBackoffActive()) resetForbiddenSequence();
+			handleGeneralTechnicalFailure(new AvailabilityResult(AppointmentStatus.ERROR, List.of()));
 		}
 	}
 	
-	public static void checkOnce() {
+	private static void checkOnce(AppointmentSiteClient client) {
 
 		if (isBackoffActive()) {
 		    return;
 		}
 		
 		AvailabilityResult result =
-		        APPOINTMENT_SITE_CLIENT.checkAvailability();
+		        client.checkAvailability();
 
 		String html = result.getPageHtml();
 		
@@ -261,9 +243,12 @@ public class Main {
 		            >= TECHNICAL_FAILURE_ALERT_THRESHOLD
 		            && !technicalFailureAlertSent) {
 
-		        notifyStatusChange(result);
-
 		        technicalFailureAlertSent = true;
+	        try {
+	            notifyStatusChange(result);
+	        } catch (RuntimeException failure) {
+	            LOGGER.warning("Technical alert delivery failed: " + failure.getClass().getSimpleName());
+	        }
 		    }
 		
 	}

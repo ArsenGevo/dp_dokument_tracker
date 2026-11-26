@@ -157,6 +157,7 @@ public final class PlaywrightAppointmentSiteClient implements AppointmentSiteCli
             LOG.warning(phase + " | timeout");
             return result(AppointmentStatus.NETWORK_ERROR, html);
         } catch (PlaywrightException | IllegalStateException e) {
+            if (e instanceof PlaywrightException) session.observeFailure(e);
             boolean network = phase.equals("navigation") && String.valueOf(e.getMessage()).contains("net::ERR_");
             LOG.warning(phase + (network ? " | network failure" : " | session or browser operation unavailable"));
             return result(network ? AppointmentStatus.NETWORK_ERROR : AppointmentStatus.ERROR, html);

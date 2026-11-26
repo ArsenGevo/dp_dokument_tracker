@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 
 public class HttpAppointmentSiteClient implements AppointmentSiteClient {
 
-    private static final String DEFAULT_URL =
+    static final String DEFAULT_URL =
             "https://munich.pasport.org.ua/solutions/e-queue";
 
     private static final String BUSY_MESSAGE =
@@ -38,11 +38,11 @@ public class HttpAppointmentSiteClient implements AppointmentSiteClient {
     private final HttpClient httpClient;
 
     public HttpAppointmentSiteClient() {
-        this(
-                DEFAULT_URL,
-                DEFAULT_CONNECT_TIMEOUT,
-                DEFAULT_REQUEST_TIMEOUT
-        );
+        this(DEFAULT_URL);
+    }
+
+    HttpAppointmentSiteClient(String url) {
+        this(url, DEFAULT_CONNECT_TIMEOUT, DEFAULT_REQUEST_TIMEOUT);
     }
 
     HttpAppointmentSiteClient(

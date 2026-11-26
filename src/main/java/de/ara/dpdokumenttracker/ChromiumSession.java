@@ -17,6 +17,7 @@ public final class ChromiumSession implements AutoCloseable {
     private final BrowserContext context;
     private final Page page;
     private boolean pageCrashed;
+    private boolean connectionLost;
     private boolean closed;
 
     public ChromiumSession() {
@@ -44,6 +45,7 @@ public final class ChromiumSession implements AutoCloseable {
                     driver.close();
                 } catch (RuntimeException cleanupFailure) {
                     failure.addSuppressed(cleanupFailure);
+                    throw new StartupCleanupFailure(failure);
                 }
             }
             throw new IllegalStateException("Could not start Chromium with profile " + profile
@@ -51,13 +53,29 @@ public final class ChromiumSession implements AutoCloseable {
         }
     }
 
+    static final class StartupCleanupFailure extends IllegalStateException {
+        StartupCleanupFailure(RuntimeException cause) {
+            super("Chromium startup failed and driver cleanup could not be confirmed", cause);
+        }
+    }
+
     public Page page() {
         requireOwner();
-        if (closed || context.isClosed() || page.isClosed() || pageCrashed) {
+        if (connectionLost) throw new IllegalStateException("Chromium target or driver connection lost.");
+        if (closed || context.isClosed() || page.isClosed() || pageCrashed || !context.browser().isConnected()) {
             throw new IllegalStateException(pageCrashed ? "Chromium page crashed."
                     : "Chromium session, context or page is closed.");
         }
         return page;
+    }
+
+    void observeFailure(RuntimeException failure) {
+        requireOwner();
+        // The driver can report a lost target before close/disconnect events reach Java.
+        if (failure instanceof TargetClosedError || "Playwright connection closed".equals(failure.getMessage())
+                || "Failed to read message from driver, pipe closed.".equals(failure.getMessage())) {
+            connectionLost = true;
+        }
     }
 
     @Override
