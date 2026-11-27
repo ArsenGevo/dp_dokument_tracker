@@ -19,6 +19,63 @@ import org.junit.jupiter.api.io.TempDir;
 
 class TrackerMonitorIT {
     @Test
+    void inspectionKeepsSamePageAndPumpsEventsWithoutNetwork(@TempDir Path profile) throws Exception {
+        AtomicInteger gets = new AtomicInteger();
+        AtomicInteger posts = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/queue", exchange -> {
+            try (exchange) {
+                boolean post = exchange.getRequestMethod().equals("POST");
+                String content;
+                if (post) {
+                    posts.incrementAndGet();
+                    content = "{\"days\":[]}";
+                } else {
+                    gets.incrementAndGet();
+                    content = """
+                            <form id="services" x-data='form({"csrf":"fixture","center":"1"})'></form>
+                            <script>
+                            addEventListener('offline', () => setTimeout(async () => {
+                                try { await fetch('/queue', {method: 'POST'}); }
+                                catch { console.log('inspection-offline'); }
+                            }, 50));
+                            </script>
+                            """;
+                }
+                var body = content.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", post ? "application/json" : "text/html");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/queue";
+        AtomicReference<ChromiumSession> session = new AtomicReference<>();
+        try (var client = new ManagedPlaywrightClient(url, () -> {
+            session.set(new ChromiumSession(profile));
+            return session.get();
+        })) {
+            assertEquals(AppointmentStatus.FULLY_BOOKED, client.checkAvailability().getStatus());
+            var page = session.get().page();
+            AtomicInteger events = new AtomicInteger();
+            page.onConsoleMessage(message -> {
+                if ("inspection-offline".equals(message.text())) events.incrementAndGet();
+            });
+            long start = System.nanoTime();
+            client.keepOpenForInspection(2);
+            assertTrue(System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(2));
+            assertEquals(1, events.get());
+            assertEquals(url, page.url());
+            assertSame(page, session.get().page());
+            assertEquals(1, gets.get());
+            assertEquals(1, posts.get());
+        } finally {
+            server.stop(0);
+        }
+        assertThrows(IllegalStateException.class, () -> session.get().page());
+    }
+
+    @Test
     void distinguishesSiteResultsFromSessionLossDuringPost(@TempDir Path profile) throws Exception {
         AtomicInteger status = new AtomicInteger(403);
         AtomicReference<String> body = new AtomicReference<>("<p>Fixture</p>");

@@ -50,11 +50,16 @@ public class Main {
 		SiteClientConfig config = SiteClientConfig.load(System.getProperties());
 		if (Boolean.getBoolean("dp.run.once")) {
 			config.withClient(client -> {
+				int keepOpenSeconds = client instanceof ManagedPlaywrightClient
+						? diagnosticKeepOpenSeconds(System.getProperty("dp.diagnostic.keepOpenSeconds", "0")) : 0;
 				AvailabilityResult result = client.checkAvailability();
 				String summary = "DIAGNOSTIC | client=" + config.mode() + " | status="
 						+ result.getStatus() + " | dates=" + result.getAvailableDates().size();
 				LOGGER.info(summary);
 				System.out.println(summary);
+				if (keepOpenSeconds > 0 && client instanceof ManagedPlaywrightClient browser) {
+					browser.keepOpenForInspection(keepOpenSeconds);
+				}
 			});
 			return;
 		}
@@ -87,6 +92,16 @@ public class Main {
 
 	}
 	
+	static int diagnosticKeepOpenSeconds(String value) {
+		try {
+			int seconds = Integer.parseInt(value);
+			if (seconds >= 0) return seconds;
+		} catch (NumberFormatException invalid) {
+			// Report the property name without logging the supplied value.
+		}
+		throw new IllegalArgumentException("dp.diagnostic.keepOpenSeconds must be a non-negative integer");
+	}
+
 	static void safeCheckOnce(AppointmentSiteClient client) {
 
 		try {

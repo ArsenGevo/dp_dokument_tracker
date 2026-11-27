@@ -1,15 +1,19 @@
 package de.ara.dpdokumenttracker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -41,6 +45,9 @@ class PlaywrightAppointmentSiteClientIT {
     private volatile String json = "{\"days\":[]}";
     private volatile int getStatus = 200;
     private volatile int postStatus = 200;
+    private volatile String postContentType = "application/json";
+    private volatile boolean cfProxy;
+    private volatile boolean cfChallenge;
 
     private HttpServer server;
     private ChromiumSession session;
@@ -79,7 +86,12 @@ class PlaywrightAppointmentSiteClientIT {
                 fetchSite = exchange.getRequestHeaders().getFirst("Sec-Fetch-Site");
                 contentType = exchange.getRequestHeaders().getFirst("Content-Type");
                 if (postStatus == 302) exchange.getResponseHeaders().add("Location", "/queue");
-                if (postStatus != 0) respond(exchange, postStatus, "application/json", json);
+                if (cfProxy) {
+                    exchange.getResponseHeaders().add("Server", "cloudflare");
+                    exchange.getResponseHeaders().add("CF-Ray", "private-ray-fixture");
+                }
+                if (cfChallenge) exchange.getResponseHeaders().add("CF-Mitigated", "challenge");
+                if (postStatus != 0) respond(exchange, postStatus, postContentType, json);
             }
         }
     }
@@ -163,6 +175,43 @@ class PlaywrightAppointmentSiteClientIT {
         assertTrue(result.getPageHtml().contains("csrf-fixture"));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "text/html, HTML, true, true, present",
+            "text/html, HTML, false, false, not-seen",
+            "application/problem+json, JSON, true, false, unchecked"
+    })
+    void diagnosesForbiddenPostWithoutExposingResponse(String mime, String type, boolean proxy,
+            boolean challenge, String markup) {
+        postStatus = 403;
+        postContentType = mime + "; fixture=private-parameter";
+        cfProxy = proxy;
+        cfChallenge = challenge;
+        json = type.equals("JSON") ? "{\"error\":\"private-body-fixture\"}" : "<p>private-body-fixture</p>";
+        if (challenge) json += "<script src='/cdn-cgi/challenge-platform/fixture'></script>";
+        client = new PlaywrightAppointmentSiteClient(session, url + "/private-segment?token=private-query");
+        var output = new ByteArrayOutputStream();
+        var handler = new StreamHandler(output, new SimpleFormatter());
+        var logger = TrackerLogger.getLogger();
+        logger.addHandler(handler);
+        try {
+            assertEquals(AppointmentStatus.ACCESS_FORBIDDEN, client.checkAvailability().getStatus());
+        } finally {
+            logger.removeHandler(handler);
+            handler.close();
+        }
+        String log = output.toString(StandardCharsets.UTF_8);
+        assertTrue(log.contains("days POST | HTTP 403 | ACCESS_FORBIDDEN | url=http://127.0.0.1:"
+                + server.getAddress().getPort() + "/[redacted] | contentType=" + mime + " | responseType=" + type
+                + " | fieldsPresent=true | cfRayPresent=" + proxy + " | cfServer=" + proxy
+                + " | cfChallengeHeader=" + challenge + " | cfChallengeMarkup=" + markup));
+        for (String secret : List.of("private-", "csrf-fixture", "booking=local")) {
+            assertFalse(log.contains(secret));
+        }
+        assertEquals(1, gets.get());
+        assertEquals(1, posts.get());
+    }
+
     @Test
     void closedSessionIsAnInfrastructureError() {
         session.close();
@@ -218,11 +267,52 @@ class PlaywrightAppointmentSiteClientIT {
 
     @Test
     void reportsIntermediateAccessCheckWithoutPosting() {
-        html = "<title>Just a moment...</title><form id='challenge-form'></form>" + FORM;
+        html = "<title>Just a moment...</title><form id='challenge-form'><div id='challenge-running'></div></form>";
+        client = new PlaywrightAppointmentSiteClient(session, url, 500);
+        long start = System.nanoTime();
         AvailabilityResult result = client.checkAvailability();
+        assertTrue(System.nanoTime() - start >= 500_000_000L);
         assertEquals(AppointmentStatus.ERROR, result.getStatus());
         assertTrue(result.getPageHtml().contains("challenge-form"));
         assertEquals(0, posts.get());
+    }
+
+    @Test
+    void bookingPageWithGenericChallengeHintsPostsAndLogsOnlySafeFields() {
+        html = "<title>Just a moment...</title><p>Just a moment...</p>"
+                + "<script type='text/plain' src='/cdn-cgi/challenge-platform/fixture'></script>" + FORM;
+        json = "{\"days\":[{\"date\":\"2028-03-01\"}]}";
+        client = new PlaywrightAppointmentSiteClient(session,
+                url + "/private-path-fixture?phone=phone-fixture#fragment-fixture");
+        var output = new ByteArrayOutputStream();
+        var handler = new StreamHandler(output, new SimpleFormatter());
+        var logger = TrackerLogger.getLogger();
+        logger.addHandler(handler);
+        try {
+            assertEquals(AppointmentStatus.AVAILABLE, client.checkAvailability().getStatus());
+            assertEquals(1, posts.get());
+        } finally {
+            logger.removeHandler(handler);
+            handler.close();
+        }
+        String log = output.toString(StandardCharsets.UTF_8);
+        assertTrue(log.contains("state=booking-form | markers=challenge-platform-script,just-a-moment-title"));
+        assertTrue(log.contains("url=http://127.0.0.1:" + server.getAddress().getPort() + "/[redacted]"));
+        assertTrue(log.contains("#services=true | csrfPresent=true | centerPresent=true"));
+        for (String secret : List.of("private-path-fixture", "phone-fixture", "fragment-fixture", "csrf-fixture", "booking=local")) {
+            assertFalse(log.contains(secret));
+        }
+    }
+
+    @Test
+    void waitsForAccessCheckToGiveWayToBookingPage() {
+        html = "<title>Just a moment...</title><form id='challenge-form'></form>"
+                + "<template id='fixture'>" + FORM + "</template><script>"
+                + "setTimeout(() => document.querySelector('#challenge-form').replaceWith("
+                + "document.querySelector('#fixture').content.cloneNode(true)), 250)</script>";
+        assertEquals(AppointmentStatus.FULLY_BOOKED, client.checkAvailability().getStatus());
+        assertEquals(1, gets.get());
+        assertEquals(1, posts.get());
     }
 
     @Test

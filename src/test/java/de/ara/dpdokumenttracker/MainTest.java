@@ -20,6 +20,46 @@ import com.sun.net.httpserver.HttpServer;
 
 class MainTest {
     @Test
+    void diagnosticDelayAcceptsWholeNonNegativeSeconds() {
+        assertEquals(0, Main.diagnosticKeepOpenSeconds("0"));
+        assertEquals(30, Main.diagnosticKeepOpenSeconds("30"));
+        assertThrows(IllegalArgumentException.class, () -> Main.diagnosticKeepOpenSeconds("-1"));
+        assertThrows(IllegalArgumentException.class, () -> Main.diagnosticKeepOpenSeconds("1.5"));
+    }
+
+    @Test
+    void ordinaryMainIgnoresDiagnosticDelay(@TempDir Path dir) throws Exception {
+        var firstRequest = new java.util.concurrent.CountDownLatch(1);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(403, -1);
+                firstRequest.countDown();
+            }
+        });
+        server.start();
+        try {
+            ProcessBuilder builder = new ProcessBuilder(ProcessHandle.current().info().command().orElseThrow(),
+                    "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
+                    "-Ddp.site.url=http://127.0.0.1:" + server.getAddress().getPort() + "/",
+                    "-Ddp.diagnostic.keepOpenSeconds=unused", Main.class.getName());
+            builder.environment().remove("TELEGRAM_BOT_TOKEN");
+            builder.environment().remove("TELEGRAM_CHAT_ID");
+            Process process = builder.directory(dir.toFile()).redirectErrorStream(true)
+                    .redirectOutput(dir.resolve("console.txt").toFile()).start();
+            try {
+                assertTrue(firstRequest.await(15, TimeUnit.SECONDS));
+                assertTrue(process.isAlive());
+                assertFalse(Files.exists(dir.resolve("browser-profile")));
+            } finally {
+                process.destroy();
+                if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor();
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+    @Test
     void selectsClientAtInitialization() {
         Properties properties = new Properties();
         SiteClientConfig.load(properties).withClient(client -> assertInstanceOf(HttpAppointmentSiteClient.class, client));
@@ -159,6 +199,7 @@ class MainTest {
             ProcessBuilder builder = new ProcessBuilder(java, "-cp",
                     System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
                     "-Ddp.run.once=true", "-Ddp.site.client=" + mode,
+                    "-Ddp.diagnostic.keepOpenSeconds=" + (mode.equals("playwright") ? "1" : "unused"),
                     "-Ddp.site.url=http://127.0.0.1:" + server.getAddress().getPort() + "/queue",
                     "-Ddp.browser.readinessTimeoutMs=500",
                     "-Ddp.browser.channel=" + System.getProperty("dp.browser.channel", "chromium"),
@@ -173,6 +214,7 @@ class MainTest {
                 assertEquals(0, process.exitValue(), console);
                 assertTrue(console.contains("DIAGNOSTIC | client=" + mode + " | status=PAGE_CHANGED"), console);
                 assertFalse(console.contains("STATUS_CHANGE"));
+                assertEquals(mode.equals("playwright"), console.contains("keeping browser open for 1 s"));
                 assertEquals(1, gets.get());
                 assertFalse(Files.exists(dir.resolve("snapshots")));
                 assertEquals(mode.equals("playwright"), Files.exists(dir.resolve("browser-profile")));

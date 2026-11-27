@@ -53,6 +53,18 @@ java "-Ddp.run.once=true" "-Ddp.site.client=playwright" "-Ddp.browser.channel=ch
 сохранение snapshot и отправка Telegram работают только при мониторинге.
 Без `dp.site.url` обе реализации используют штатный адрес DP Dokument.
 
+Чтобы рассмотреть страницу и адресную строку после проверки, запустите Chrome с окном:
+
+```shell
+java "-Ddp.run.once=true" "-Ddp.site.client=playwright" "-Ddp.browser.channel=chrome" "-Ddp.diagnostic.keepOpenSeconds=30" "-Ddp.site.url=http://127.0.0.1:8080/queue" -jar target/dp-dokument-tracker-1.0.0-SNAPSHOT.jar
+```
+
+`dp.diagnostic.keepOpenSeconds` принимает целое количество секунд от нуля.
+По умолчанию это `0`: браузер закрывается сразу. При положительном значении
+после вывода результата контекст переходит в автономный режим, а Chrome
+обрабатывает события до конца паузы или закрытия вкладки пользователем.
+Свойство применяется только к однократной диагностике Playwright.
+
 ## Установка Chromium для Playwright
 
 Установка только браузерного бинарника Chromium:

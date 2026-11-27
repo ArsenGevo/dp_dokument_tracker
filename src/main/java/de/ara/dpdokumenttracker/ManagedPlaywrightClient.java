@@ -5,6 +5,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
+import java.util.concurrent.TimeUnit;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.PlaywrightException;
 
 /** Owns the browser for a single diagnostic call or the lifetime of one monitoring worker. */
 final class ManagedPlaywrightClient implements AppointmentSiteClient, AutoCloseable {
@@ -70,6 +73,22 @@ final class ManagedPlaywrightClient implements AppointmentSiteClient, AutoClosea
         } catch (IllegalStateException unavailable) {
             LOG.warning("Browser unavailable: " + unavailable.getMessage());
             releaseSession();
+        }
+    }
+
+    void keepOpenForInspection(int seconds) {
+        requireOwner();
+        if (session == null) return;
+        try {
+            Page page = session.page();
+            page.context().setOffline(true);
+            LOG.info("DIAGNOSTIC | keeping browser open for " + seconds + " s");
+            long start = System.nanoTime();
+            long duration = TimeUnit.SECONDS.toNanos(seconds);
+            page.waitForCondition(() -> page.isClosed() || System.nanoTime() - start >= duration,
+                    new Page.WaitForConditionOptions().setTimeout(0));
+        } catch (PlaywrightException | IllegalStateException unavailable) {
+            LOG.warning("DIAGNOSTIC | inspection ended: browser unavailable");
         }
     }
 
