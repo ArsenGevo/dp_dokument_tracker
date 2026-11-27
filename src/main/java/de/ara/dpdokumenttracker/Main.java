@@ -15,6 +15,7 @@ import java.util.List;
 import java.time.Instant;
 
 public class Main {
+	private enum AlertDelivery { PENDING, UNCONFIRMED, SENT }
 
 	private static final Logger LOGGER = TrackerLogger.getLogger();
 
@@ -31,17 +32,17 @@ public class Main {
 	        Duration.ofMinutes(30);
 	private static Instant forbiddenBackoffUntil =
 	        Instant.EPOCH;
-	private static boolean forbiddenAlertSent = false;
+	private static AlertDelivery forbiddenAlert = AlertDelivery.PENDING;
 	
 	private static final Duration RATE_LIMIT_BACKOFF_DURATION =
 	        Duration.ofMinutes(30);
 	private static Instant rateLimitBackoffUntil =
 	        Instant.EPOCH;
-	private static boolean rateLimitAlertSent = false;
+	private static AlertDelivery rateLimitAlert = AlertDelivery.PENDING;
 	
 	private static final int TECHNICAL_FAILURE_ALERT_THRESHOLD = 3;
 	private static int consecutiveTechnicalFailureCount = 0;
-	private static boolean technicalFailureAlertSent = false;
+	private static AlertDelivery technicalFailureAlert = AlertDelivery.PENDING;
 	
 	
 
@@ -230,11 +231,11 @@ public class Main {
 		        );
 		    }
 		    
-		    rateLimitAlertSent = false;
-		    forbiddenAlertSent = false;
+		    rateLimitAlert = AlertDelivery.PENDING;
+		    forbiddenAlert = AlertDelivery.PENDING;
 		    
 		    consecutiveTechnicalFailureCount = 0;
-		    technicalFailureAlertSent = false;
+		    technicalFailureAlert = AlertDelivery.PENDING;
 		    
 		}
 		
@@ -256,14 +257,9 @@ public class Main {
 		    
 		    if (consecutiveTechnicalFailureCount
 		            >= TECHNICAL_FAILURE_ALERT_THRESHOLD
-		            && !technicalFailureAlertSent) {
+		            && technicalFailureAlert == AlertDelivery.PENDING) {
 
-		        technicalFailureAlertSent = true;
-	        try {
-	            notifyStatusChange(result);
-	        } catch (RuntimeException failure) {
-	            LOGGER.warning("Technical alert delivery failed: " + failure.getClass().getSimpleName());
-	        }
+		        technicalFailureAlert = notifyStatusChange(result);
 		    }
 		
 	}
@@ -271,7 +267,7 @@ public class Main {
 	private static void handleRateLimited(AvailabilityResult result) {
 		
 		consecutiveTechnicalFailureCount = 0;
-			technicalFailureAlertSent = false;
+			technicalFailureAlert = AlertDelivery.PENDING;
 
 		    rateLimitBackoffUntil =
 		            Instant.now()
@@ -282,11 +278,9 @@ public class Main {
 		            + rateLimitBackoffUntil
 		    );
 		    
-		    if (!rateLimitAlertSent) {
+		    if (rateLimitAlert == AlertDelivery.PENDING) {
 
-		        notifyStatusChange(result);
-
-		        rateLimitAlertSent = true;
+		        rateLimitAlert = notifyStatusChange(result);
 		    }
 		
 	}
@@ -294,7 +288,7 @@ public class Main {
 	private static void handleAccessForbidden(AvailabilityResult result) {
 		
 		consecutiveTechnicalFailureCount = 0;
-		technicalFailureAlertSent = false;
+		technicalFailureAlert = AlertDelivery.PENDING;
 		
 		consecutiveForbiddenCount++;
 
@@ -315,11 +309,9 @@ public class Main {
 	                + forbiddenBackoffUntil
 	        );
 	        
-	        if (!forbiddenAlertSent) {
+	        if (forbiddenAlert == AlertDelivery.PENDING) {
 
-	            notifyStatusChange(result);
-
-	            forbiddenAlertSent = true;
+	            forbiddenAlert = notifyStatusChange(result);
 	        }
 	    }
 		
@@ -434,7 +426,7 @@ public class Main {
 		}
 	}
 
-	private static void notifyStatusChange(AvailabilityResult result) {
+	private static AlertDelivery notifyStatusChange(AvailabilityResult result) {
 		
 		AppointmentStatus status = result.getStatus();
 		
@@ -466,17 +458,10 @@ public class Main {
 
 		try {
 
-			TelegramNotifier.sendMessage(message);
-
-		} catch (IOException e) {
-
-			LOGGER.warning("TELEGRAM_SEND_ERROR | " + e.getClass().getSimpleName());
-
-		} catch (InterruptedException e) {
-
-			Thread.currentThread().interrupt();
-
-			LOGGER.warning("TELEGRAM_SEND_INTERRUPTED");
+			return TelegramNotifier.sendMessage(message) ? AlertDelivery.SENT : AlertDelivery.UNCONFIRMED;
+		} catch (RuntimeException failure) {
+			LOGGER.warning("TELEGRAM_SEND_ERROR | " + failure.getClass().getSimpleName());
+			return AlertDelivery.UNCONFIRMED;
 		}
 	}
 

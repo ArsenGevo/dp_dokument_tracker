@@ -15,10 +15,49 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.io.TempDir;
 import com.sun.net.httpserver.HttpServer;
 
 class MainTest {
+    @ParameterizedTest
+    @CsvSource({"ACCESS_FORBIDDEN,forbiddenAlert,forbiddenBackoffUntil,2",
+            "RATE_LIMITED,rateLimitAlert,rateLimitBackoffUntil,1",
+            "NETWORK_ERROR,technicalFailureAlert,,3"})
+    void unconfirmedAlertIsAttemptedOnceAndRearmedAfterRecovery(AppointmentStatus status,
+            String alertField, String backoffField, int threshold) throws Exception {
+        var alert = Main.class.getDeclaredField(alertField);
+        alert.setAccessible(true);
+        var counter = Main.class.getDeclaredField("consecutiveTechnicalFailureCount");
+        counter.setAccessible(true);
+        var until = backoffField == null ? null : Main.class.getDeclaredField(backoffField);
+        if (until != null) until.setAccessible(true);
+        AppointmentSiteClient healthy = () -> new AvailabilityResult(AppointmentStatus.FULLY_BOOKED, List.of());
+        AppointmentSiteClient incident = () -> new AvailabilityResult(status, List.of());
+        try (var telegram = mockStatic(TelegramNotifier.class)) {
+            try {
+                Main.safeCheckOnce(healthy);
+                telegram.clearInvocations();
+                telegram.when(() -> TelegramNotifier.sendMessage(anyString()))
+                        .thenThrow(new IllegalStateException("fixture transport failure")).thenReturn(true);
+                for (int i = 0; i < threshold; i++) Main.safeCheckOnce(incident);
+                assertEquals("UNCONFIRMED", alert.get(null).toString());
+                assertEquals(backoffField == null ? threshold : 0, counter.getInt(null));
+                if (until != null) until.set(null, Instant.EPOCH); // Simulate expiry of the site's backoff.
+                Main.safeCheckOnce(incident);
+                telegram.verify(() -> TelegramNotifier.sendMessage(anyString()), times(1));
+                if (until != null) until.set(null, Instant.EPOCH);
+                Main.safeCheckOnce(healthy);
+                for (int i = 0; i < threshold; i++) Main.safeCheckOnce(incident);
+                assertEquals("SENT", alert.get(null).toString());
+                telegram.verify(() -> TelegramNotifier.sendMessage(anyString()), times(2));
+            } finally {
+                if (until != null) until.set(null, Instant.EPOCH);
+                Main.safeCheckOnce(healthy);
+            }
+        }
+    }
     @Test
     void diagnosticDelayAcceptsWholeNonNegativeSeconds() {
         assertEquals(0, Main.diagnosticKeepOpenSeconds("0"));
