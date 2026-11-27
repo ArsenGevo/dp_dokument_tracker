@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.FutureTask;
 
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,17 @@ import com.microsoft.playwright.Page;
 import com.sun.net.httpserver.HttpServer;
 
 class ChromiumSessionIT {
+    @Test
+    void sandboxSwitchMatchesConfiguration(@TempDir Path profile) {
+        try (var session = new ChromiumSession(profile)) {
+            Page page = session.page();
+            page.navigate("chrome://version/");
+            String commandLine = page.locator("#command_line").innerText();
+            assertEquals(!Boolean.getBoolean("dp.browser.sandbox"),
+                    List.of(commandLine.split("\\s+")).contains("--no-sandbox"));
+        }
+    }
+
     @Test
     void readsLocalDomAndHandlesBrowserClosure(@TempDir Path temp) {
         Path profile = temp.resolve("browser-profile");

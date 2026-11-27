@@ -26,6 +26,11 @@ public final class ChromiumSession implements AutoCloseable {
 
     ChromiumSession(Path profileDirectory) {
         boolean headless = Boolean.getBoolean("dp.browser.headless");
+        boolean sandbox = switch (System.getProperty("dp.browser.sandbox", "false").toLowerCase(java.util.Locale.ROOT)) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException("dp.browser.sandbox must be true or false");
+        };
         Path profile = profileDirectory.toAbsolutePath().normalize();
         Playwright driver = null;
         try {
@@ -34,6 +39,7 @@ public final class ChromiumSession implements AutoCloseable {
             context = driver.chromium().launchPersistentContext(profile,
                     new BrowserType.LaunchPersistentContextOptions()
                             .setHeadless(headless)
+                            .setChromiumSandbox(sandbox)
                             .setChannel(System.getProperty("dp.browser.channel")));
             List<Page> pages = context.pages();
             page = pages.isEmpty() ? context.newPage() : pages.get(0);
@@ -49,7 +55,7 @@ public final class ChromiumSession implements AutoCloseable {
                 }
             }
             throw new IllegalStateException("Could not start Chromium with profile " + profile
-                    + " (headless=" + headless + ")", failure);
+                    + " (headless=" + headless + ", sandbox=" + sandbox + ")", failure);
         }
     }
 

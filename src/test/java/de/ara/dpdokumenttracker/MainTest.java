@@ -242,6 +242,7 @@ class MainTest {
                     "-Ddp.site.url=http://127.0.0.1:" + server.getAddress().getPort() + "/queue",
                     "-Ddp.browser.readinessTimeoutMs=500",
                     "-Ddp.browser.channel=" + System.getProperty("dp.browser.channel", "chromium"),
+                    "-Ddp.browser.sandbox=" + System.getProperty("dp.browser.sandbox", "false"),
                     "-Ddp.browser.headless=" + Boolean.getBoolean("dp.browser.headless"), Main.class.getName());
             builder.environment().remove("TELEGRAM_BOT_TOKEN");
             builder.environment().remove("TELEGRAM_CHAT_ID");

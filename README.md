@@ -104,6 +104,14 @@ mvn -Pbrowser-it "-Ddp.browser.headless=true" verify
 По умолчанию используется Chromium из комплекта Playwright. Для проверки
 через установленный Google Chrome добавьте `"-Ddp.browser.channel=chrome"`.
 
+Свойство JVM `dp.browser.sandbox=true` включает Chromium Sandbox для
+браузера Playwright. По умолчанию сохраняется прежнее значение `false`.
+Для проверки с окном Google Chrome и отдельными временными профилями:
+
+```shell
+mvn -Pbrowser-it "-Ddp.browser.channel=chrome" "-Ddp.browser.headless=false" "-Ddp.browser.sandbox=true" verify
+```
+
 Каждый браузерный тест использует отдельный временный профиль. Тест cookie
 дважды открывает один и тот же профиль и проверяет, получил ли локальный
 HTTP-сервер на `127.0.0.1` сохранённую cookie при втором запуске.
