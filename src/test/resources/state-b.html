@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'">
 <title>Local State B</title>
-<form id="services">
+<form id="services" x-data='form({"csrf":"fixture_csrf","center":"local-center"})'>
   <label for="service">Послуга</label>
   <select name="service" id="service" required>
     <option value="">- Обрати -</option>

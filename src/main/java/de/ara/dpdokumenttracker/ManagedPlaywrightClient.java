@@ -17,6 +17,7 @@ final class ManagedPlaywrightClient implements AppointmentSiteClient, AutoClosea
     private final String url;
     private final Supplier<ChromiumSession> open;
     private final Supplier<Instant> now;
+    private final DaysStrategy daysStrategy;
     private ChromiumSession session;
     private PlaywrightAppointmentSiteClient client;
     private Instant nextLaunch = Instant.MIN;
@@ -28,9 +29,14 @@ final class ManagedPlaywrightClient implements AppointmentSiteClient, AutoClosea
     }
 
     ManagedPlaywrightClient(String url, Supplier<ChromiumSession> open, Supplier<Instant> now) {
+        this(url, open, now, DaysStrategy.from(System.getProperties()));
+    }
+
+    ManagedPlaywrightClient(String url, Supplier<ChromiumSession> open, Supplier<Instant> now, DaysStrategy daysStrategy) {
         this.url = url;
         this.open = open;
         this.now = now;
+        this.daysStrategy = daysStrategy;
     }
 
     @Override
@@ -43,7 +49,7 @@ final class ManagedPlaywrightClient implements AppointmentSiteClient, AutoClosea
             nextLaunch = now.get().plus(RETRY_DELAY);
             try {
                 session = open.get();
-                client = new PlaywrightAppointmentSiteClient(session, url);
+                client = new PlaywrightAppointmentSiteClient(session, url, daysStrategy);
                 if (!startedBefore) nextLaunch = Instant.MIN;
                 startedBefore = true;
                 LOG.info("Browser session ready");

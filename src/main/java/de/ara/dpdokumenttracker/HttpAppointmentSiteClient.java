@@ -14,14 +14,7 @@ import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonParseException;
-import com.google.gson.Strictness;
-
 public class HttpAppointmentSiteClient implements AppointmentSiteClient {
-
-    private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
 
     static final String DEFAULT_URL =
             "https://munich.pasport.org.ua/solutions/e-queue";
@@ -267,13 +260,7 @@ public class HttpAppointmentSiteClient implements AppointmentSiteClient {
         }
 
         if (apiStatusCode == 200) {
-            AvailabilityResult parsed;
-            try {
-                parsed = DaysResponseParser.parse(JSON.fromJson(responseBody, Object.class), pageHtml);
-            } catch (JsonParseException invalidJson) {
-                LOGGER.warning("DAYS_API | UNEXPECTED_RESPONSE");
-                return result(AppointmentStatus.ERROR, pageHtml);
-            }
+            AvailabilityResult parsed = DaysResponseParser.parseJson(responseBody, pageHtml);
             if (parsed.getStatus() == AppointmentStatus.ERROR) {
                 LOGGER.warning("DAYS_API | UNEXPECTED_RESPONSE");
             } else {

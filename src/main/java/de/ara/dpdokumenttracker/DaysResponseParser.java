@@ -5,9 +5,22 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.google.gson.Strictness;
 
 final class DaysResponseParser {
+    private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private DaysResponseParser() {}
+
+    static AvailabilityResult parseJson(String text, String html) {
+        try {
+            return parse(JSON.fromJson(text, Object.class), html);
+        } catch (JsonParseException invalidJson) {
+            return new AvailabilityResult(AppointmentStatus.ERROR, List.of(), html);
+        }
+    }
 
     static AvailabilityResult parse(Object payload, String html) {
         if (!(payload instanceof Map<?, ?> object) || !(object.get("days") instanceof List<?> days)) {

@@ -109,6 +109,18 @@ class MainTest {
     }
 
     @Test
+    void validatesDaysStrategyBeforeOpeningBrowser() {
+        Properties properties = new Properties();
+        properties.setProperty("dp.site.client", "playwright");
+        assertEquals(DaysStrategy.FETCH, SiteClientConfig.load(properties).daysStrategy());
+        properties.setProperty("dp.browser.daysStrategy", "ui");
+        assertEquals(DaysStrategy.UI, SiteClientConfig.load(properties).daysStrategy());
+        properties.setProperty("dp.browser.daysStrategy", "unknown");
+        var failure = assertThrows(IllegalArgumentException.class, () -> SiteClientConfig.load(properties));
+        assertTrue(failure.getMessage().contains("dp.browser.daysStrategy"));
+    }
+
+    @Test
     void throttlesLaunchFailures() {
         AtomicInteger attempts = new AtomicInteger();
         AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);

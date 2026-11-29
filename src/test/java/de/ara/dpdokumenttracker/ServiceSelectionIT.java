@@ -10,12 +10,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +31,7 @@ class ServiceSelectionIT {
     private volatile int status = 200;
     private volatile String json = "{\"days\":[]}";
     private volatile boolean stall;
+    private volatile String html;
     private HttpServer server;
     private String url;
     private ChromiumSession session;
@@ -36,20 +39,19 @@ class ServiceSelectionIT {
 
     @BeforeEach
     void openForm() throws IOException {
-        byte[] html;
         try (var resource = Objects.requireNonNull(getClass().getResourceAsStream("/state-b.html"))) {
-            html = resource.readAllBytes();
+            html = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
         }
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/queue", exchange -> {
             try (exchange) {
                 if ("GET".equals(exchange.getRequestMethod())) {
-                    respond(exchange, 200, "text/html", html);
+                    respond(exchange, 200, "text/html", html.getBytes(StandardCharsets.UTF_8));
                 } else if ("POST".equals(exchange.getRequestMethod())) {
                     posts.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                     if (stall) {
                         try {
-                            release.await(15, TimeUnit.SECONDS);
+                            release.await(45, TimeUnit.SECONDS);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                         }
@@ -134,6 +136,69 @@ class ServiceSelectionIT {
         var response = page.waitForResponse(r -> isDaysPost(r.request()), this::selectService);
         assertEquals(status, response.status());
         checkOutcome(outcome, dates);
+    }
+
+    private PlaywrightAppointmentSiteClient uiClient() {
+        return new PlaywrightAppointmentSiteClient(session, url, 1500, DaysStrategy.UI);
+    }
+
+    @Test
+    void clientReusesContextAndPostsOnceEvenWhenPreselected() {
+        var client = uiClient();
+        var context = page.context();
+        assertEquals(AppointmentStatus.FULLY_BOOKED, client.checkAvailability().getStatus());
+        assertEquals(1, posts.size());
+        html = html.replace("option value=\"4\"", "option selected value=\"4\"");
+        json = """
+                {"days":[{"date":"2027-01-01","isAllowed":false},{"date":"2027-01-02","isAllowed":true}]}
+                """;
+        var available = client.checkAvailability();
+        assertEquals(AppointmentStatus.AVAILABLE, available.getStatus());
+        assertEquals(List.of("2027-01-02"), available.getAvailableDates());
+        assertEquals(2, posts.size());
+        assertSame(context, session.page().context());
+        assertSame(page, session.page());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "200 | {\"days\":[{\"date\":\"2027-01-01\",\"isAllowed\":false}]} | FULLY_BOOKED",
+            "200 | {\"days\":[{\"isAllowed\":true}]} | ERROR",
+            "200 | invalid-json | ERROR",
+            "403 | {} | ACCESS_FORBIDDEN", "429 | {} | RATE_LIMITED", "500 | {} | SERVER_ERROR"
+    })
+    void clientClassifiesSingleUiPost(int code, String body, AppointmentStatus expected) {
+        status = code;
+        json = body;
+        var outcome = uiClient().checkAvailability();
+        assertEquals(expected, outcome.getStatus());
+        assertTrue(outcome.getAvailableDates().isEmpty());
+        assertEquals(1, posts.size());
+    }
+
+    @Test
+    void clientTimesOutWithoutChangeHandler() {
+        html = html.replace("service.addEventListener(\"change\", getDays);", "");
+        assertEquals(AppointmentStatus.NETWORK_ERROR, uiClient().checkAvailability().getStatus());
+        assertTrue(posts.isEmpty());
+    }
+
+    @Test
+    void clientTimesOutWaitingForResponse() {
+        stall = true;
+        html = html.replace("|| 10000", "|| 60000");
+        assertEquals(AppointmentStatus.NETWORK_ERROR, uiClient().checkAvailability().getStatus());
+        assertEquals(1, posts.size());
+    }
+
+    @Test
+    void failedUiRequestIsNetworkError() {
+        page.route("**/queue", route -> {
+            if ("POST".equals(route.request().method())) route.abort();
+            else route.resume();
+        });
+        assertEquals(AppointmentStatus.NETWORK_ERROR, uiClient().checkAvailability().getStatus());
+        assertTrue(posts.isEmpty());
     }
 
     private void selectService() {

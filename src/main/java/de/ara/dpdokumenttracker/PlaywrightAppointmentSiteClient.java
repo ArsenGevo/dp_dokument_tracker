@@ -2,11 +2,16 @@ package de.ara.dpdokumenttracker;
 
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 import com.microsoft.playwright.JSHandle;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.PlaywrightException;
+import com.microsoft.playwright.Request;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.TimeoutError;
 import com.microsoft.playwright.options.LoadState;
@@ -119,16 +124,26 @@ public final class PlaywrightAppointmentSiteClient implements AppointmentSiteCli
     private final ChromiumSession session;
     private final String url;
     private final int readinessMs;
+    private final DaysStrategy daysStrategy;
 
     public PlaywrightAppointmentSiteClient(ChromiumSession session, String url) {
-        this(session, url, Integer.parseInt(System.getProperty("dp.browser.readinessTimeoutMs", "10000")));
+        this(session, url, DaysStrategy.from(System.getProperties()));
+    }
+
+    PlaywrightAppointmentSiteClient(ChromiumSession session, String url, DaysStrategy daysStrategy) {
+        this(session, url, Integer.parseInt(System.getProperty("dp.browser.readinessTimeoutMs", "10000")), daysStrategy);
     }
 
     PlaywrightAppointmentSiteClient(ChromiumSession session, String url, int readinessMs) {
+        this(session, url, readinessMs, DaysStrategy.from(System.getProperties()));
+    }
+
+    PlaywrightAppointmentSiteClient(ChromiumSession session, String url, int readinessMs, DaysStrategy daysStrategy) {
         if (readinessMs <= 0) throw new IllegalArgumentException("Readiness timeout must be positive");
         this.session = session;
         this.url = url;
         this.readinessMs = readinessMs;
+        this.daysStrategy = daysStrategy;
     }
 
     @Override
@@ -189,6 +204,7 @@ public final class PlaywrightAppointmentSiteClient implements AppointmentSiteCli
             phase = "days POST";
             LOG.info("page readiness | booking form ready");
             LOG.info("days POST | started");
+            if (daysStrategy == DaysStrategy.UI) return selectService(page, html);
             Map<?, ?> reply = (Map<?, ?>) page.evaluate(FETCH_DAYS, Map.of(
                     "url", url, "csrf", form.get("csrf"), "center", form.get("center"), "timeout", REQUEST_MS));
             if (reply.containsKey("redirect")) {
@@ -216,6 +232,38 @@ public final class PlaywrightAppointmentSiteClient implements AppointmentSiteCli
             boolean network = phase.equals("navigation") && String.valueOf(e.getMessage()).contains("net::ERR_");
             LOG.warning(phase + (network ? " | network failure" : " | session or browser operation unavailable"));
             return result(network ? AppointmentStatus.NETWORK_ERROR : AppointmentStatus.ERROR, html);
+        }
+    }
+
+    private AvailabilityResult selectService(Page page, String html) {
+        Locator service = page.locator("select#service");
+        boolean alreadySelected = "4".equals(service.inputValue(new Locator.InputValueOptions().setTimeout(readinessMs)));
+        LOG.info("days POST | ui | service already selected=" + alreadySelected);
+        // Completion can arrive while selectOption is still dispatching the change event.
+        Set<Request> finished = new HashSet<>();
+        Consumer<Request> onFinished = finished::add;
+        page.onRequestFinished(onFinished);
+        try {
+            String endpoint = url.split("[?#]", 2)[0];
+            Request post = page.waitForRequest(request -> {
+                if (!"POST".equals(request.method()) || !endpoint.equals(request.url().split("[?#]", 2)[0])
+                        || request.frame() != page.mainFrame()) return false;
+                String body = request.postData();
+                return body != null && body.contains("name=\"form\"\r\n\r\ndays\r\n")
+                        && body.contains("name=\"ServiceId\"\r\n\r\n4\r\n");
+            }, new Page.WaitForRequestOptions().setTimeout(readinessMs),
+                    () -> service.selectOption("4", new Locator.SelectOptionOptions().setTimeout(readinessMs)));
+            page.waitForCondition(() -> finished.contains(post) || post.failure() != null
+                            || (post.existingResponse() != null && post.existingResponse().status() != 200),
+                    new Page.WaitForConditionOptions().setTimeout(REQUEST_MS));
+            Response response = post.existingResponse();
+            if (response != null && response.status() != 200) return httpError(response.status(), html);
+            if (post.failure() != null || response == null) return result(AppointmentStatus.NETWORK_ERROR, html);
+            AvailabilityResult outcome = DaysResponseParser.parseJson(response.text(), html);
+            LOG.info("days POST | ui | HTTP 200 | " + outcome.getStatus());
+            return outcome;
+        } finally {
+            page.offRequestFinished(onFinished);
         }
     }
 
