@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'">
+<title>Local State B</title>
+<form id="services">
+  <label for="service">Послуга</label>
+  <select name="service" id="service" required>
+    <option value="">- Обрати -</option>
+    <option value="4">Закордонний паспорт та (або) ID-картка</option>
+  </select>
+</form>
+<output id="days"></output>
+<script>
+  const service = document.querySelector("#service");
+  const output = document.querySelector("#days");
+
+  async function getDays() {
+    output.textContent = "";
+    output.dataset.status = "";
+    if (!service.value) {
+      output.dataset.status = "IDLE";
+      return;
+    }
+    const body = new FormData();
+    body.append("form", "days");
+    body.append("ServiceCenterId", "local-center");
+    body.append("ServiceId", service.value);
+    body.append("fixture_csrf", "1");
+
+    // The deadline and output labels make completion observable in the test.
+    const signal = AbortSignal.timeout(Number(document.body.dataset.timeoutMs || 10000));
+    try {
+      const response = await fetch(location.pathname, { method: "POST", credentials: "include", body, signal });
+      if (!response.ok) {
+        output.dataset.status = "HTTP_" + response.status;
+        return;
+      }
+      const { days } = await response.json();
+      const allowed = days.filter(day => day.isAllowed === true)
+        .map(({ datePart, date, allowedJobCount }) => ({ datePart, date, allowedJobCount }));
+      output.textContent = JSON.stringify(allowed);
+      output.dataset.status = allowed.length ? "AVAILABLE" : "FULLY_BOOKED";
+    } catch (error) {
+      output.dataset.status = error.name === "TimeoutError" ? "TIMEOUT" : "ERROR";
+    }
+  }
+  service.addEventListener("change", getDays);
+</script>
+</html>

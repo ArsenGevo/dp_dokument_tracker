@@ -1,8 +1,5 @@
 package de.ara.dpdokumenttracker;
 
-import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
@@ -203,7 +200,7 @@ public final class PlaywrightAppointmentSiteClient implements AppointmentSiteCli
                 return result(AppointmentStatus.NETWORK_ERROR, html);
             }
             int status = ((Number) reply.get("status")).intValue();
-            AvailabilityResult outcome = status == 200 ? parseDays(reply.get("payload"), html) : httpError(status, html);
+            AvailabilityResult outcome = status == 200 ? DaysResponseParser.parse(reply.get("payload"), html) : httpError(status, html);
             LOG.info("days POST | HTTP " + status + " | " + outcome.getStatus()
                     + " | url=" + reply.get("url") + " | contentType=" + reply.get("contentType")
                     + " | responseType=" + reply.get("responseType") + " | fieldsPresent=" + reply.get("fieldsPresent")
@@ -220,28 +217,6 @@ public final class PlaywrightAppointmentSiteClient implements AppointmentSiteCli
             LOG.warning(phase + (network ? " | network failure" : " | session or browser operation unavailable"));
             return result(network ? AppointmentStatus.NETWORK_ERROR : AppointmentStatus.ERROR, html);
         }
-    }
-
-    private static AvailabilityResult parseDays(Object payload, String html) {
-        if (!(payload instanceof Map<?, ?> object) || !(object.get("days") instanceof List<?> days)) {
-            LOG.warning("Days POST returned invalid JSON or missing days array");
-            return result(AppointmentStatus.ERROR, html);
-        }
-        List<String> dates = new ArrayList<>();
-        for (Object item : days) {
-            if (!(item instanceof Map<?, ?> day) || !(day.get("date") instanceof String date)
-                    || !date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
-                return result(AppointmentStatus.ERROR, html);
-            }
-            try {
-                LocalDate.parse(date);
-            } catch (DateTimeParseException e) {
-                return result(AppointmentStatus.ERROR, html);
-            }
-            dates.add(date);
-        }
-        return new AvailabilityResult(dates.isEmpty() ? AppointmentStatus.FULLY_BOOKED
-                : AppointmentStatus.AVAILABLE, dates, html);
     }
 
     private static AvailabilityResult httpError(int status, String html) {

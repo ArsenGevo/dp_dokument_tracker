@@ -8,14 +8,20 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.google.gson.Strictness;
+
 public class HttpAppointmentSiteClient implements AppointmentSiteClient {
+
+    private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
 
     static final String DEFAULT_URL =
             "https://munich.pasport.org.ua/solutions/e-queue";
@@ -261,31 +267,21 @@ public class HttpAppointmentSiteClient implements AppointmentSiteClient {
         }
 
         if (apiStatusCode == 200) {
-            if (!responseBody.contains("\"days\"")) {
+            AvailabilityResult parsed;
+            try {
+                parsed = DaysResponseParser.parse(JSON.fromJson(responseBody, Object.class), pageHtml);
+            } catch (JsonParseException invalidJson) {
                 LOGGER.warning("DAYS_API | UNEXPECTED_RESPONSE");
                 return result(AppointmentStatus.ERROR, pageHtml);
             }
-
-            List<String> availableDates =
-                    extractAvailableDates(responseBody);
-
-            if (availableDates.isEmpty()) {
-                LOGGER.info("DAYS_API | days=0");
-                return result(AppointmentStatus.FULLY_BOOKED, pageHtml);
+            if (parsed.getStatus() == AppointmentStatus.ERROR) {
+                LOGGER.warning("DAYS_API | UNEXPECTED_RESPONSE");
+            } else {
+                List<String> dates = parsed.getAvailableDates();
+                LOGGER.info("DAYS_API | days=" + dates.size()
+                        + (dates.isEmpty() ? "" : " | " + String.join(", ", dates)));
             }
-
-            LOGGER.info(
-                    "DAYS_API | days="
-                            + availableDates.size()
-                            + " | "
-                            + String.join(", ", availableDates)
-            );
-
-            return new AvailabilityResult(
-                    AppointmentStatus.AVAILABLE,
-                    availableDates,
-                    pageHtml
-            );
+            return parsed;
         }
 
         return result(AppointmentStatus.ERROR, pageHtml);
@@ -341,19 +337,6 @@ public class HttpAppointmentSiteClient implements AppointmentSiteClient {
 
         body.append(lineBreak);
         body.append(value).append(lineBreak);
-    }
-
-    private List<String> extractAvailableDates(String responseBody) {
-        List<String> dates = new ArrayList<>();
-        Pattern pattern =
-                Pattern.compile("\"date\"\\s*:\\s*\"([^\"]+)\"");
-        Matcher matcher = pattern.matcher(responseBody);
-
-        while (matcher.find()) {
-            dates.add(matcher.group(1));
-        }
-
-        return dates;
     }
 
     private void logHttpResult(

@@ -111,10 +111,14 @@ class PlaywrightAppointmentSiteClientIT {
         assertEquals(0, posts.get());
 
         html = FORM;
-        json = "{\"days\":[{\"date\":\"2028-02-29\"},{\"date\":\"2028-03-01\"}]}";
+        json = """
+                {"days":[{"date":"2028-02-29","isAllowed":true},
+                         {"date":"2028-03-01","isAllowed":false},
+                         {"date":"2028-03-02","isAllowed":true}]}
+                """;
         AvailabilityResult result = client.checkAvailability();
         assertEquals(AppointmentStatus.AVAILABLE, result.getStatus());
-        assertEquals(List.of("2028-02-29", "2028-03-01"), result.getAvailableDates());
+        assertEquals(List.of("2028-02-29", "2028-03-02"), result.getAvailableDates());
         assertSame(page, session.page());
         assertEquals(2, gets.get());
         assertEquals(1, posts.get());
@@ -131,6 +135,20 @@ class PlaywrightAppointmentSiteClientIT {
     void emptyDaysConfirmsFullyBooked() {
         assertEquals(AppointmentStatus.FULLY_BOOKED, client.checkAvailability().getStatus());
         assertEquals(1, posts.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"date\":\"2028-02-29\",\"isAllowed\":false}",
+            "{\"date\":\"2028-02-29\",\"isAllowed\":null}",
+            "{\"date\":\"2028-02-29\",\"isAllowed\":\"true\"}",
+            "{\"date\":\"2028-02-29\"}"
+    })
+    void dayWithoutBooleanPermissionIsFullyBooked(String day) {
+        json = "{\"days\":[" + day + "]}";
+        AvailabilityResult result = client.checkAvailability();
+        assertEquals(AppointmentStatus.FULLY_BOOKED, result.getStatus());
+        assertTrue(result.getAvailableDates().isEmpty());
     }
 
     @ParameterizedTest
@@ -158,7 +176,9 @@ class PlaywrightAppointmentSiteClientIT {
 
     @ParameterizedTest
     @ValueSource(strings = {"{bad", "{}", "{\"days\":null}", "{\"days\":{}}", "{\"days\":[{}]}",
-            "{\"days\":[{\"date\":\"2026-02-30\"}]}", "{\"days\":[{\"date\":\"2026-01-02\"},null]}"})
+            "{\"days\":[{\"date\":\"2026-02-30\",\"isAllowed\":true}]}",
+            "{\"days\":[{\"date\":\"2026-2-03\",\"isAllowed\":true}]}",
+            "{\"days\":[{\"date\":\"2026-01-02\"},null]}"})
     void rejectsInvalidDaysResponse(String invalid) {
         json = invalid;
         AvailabilityResult result = client.checkAvailability();
@@ -240,7 +260,7 @@ class PlaywrightAppointmentSiteClientIT {
     void waitsForDelayedBookingForm() {
         html = "<template id='fixture'>" + FORM + "</template><script>"
                 + "setTimeout(() => document.body.append(fixture.content.cloneNode(true)), 3200)</script>";
-        json = "{\"days\":[{\"date\":\"2028-03-01\"}]}";
+        json = "{\"days\":[{\"date\":\"2028-03-01\",\"isAllowed\":true}]}";
         assertEquals(AppointmentStatus.AVAILABLE, client.checkAvailability().getStatus());
         assertEquals(1, posts.get());
     }
@@ -281,7 +301,7 @@ class PlaywrightAppointmentSiteClientIT {
     void bookingPageWithGenericChallengeHintsPostsAndLogsOnlySafeFields() {
         html = "<title>Just a moment...</title><p>Just a moment...</p>"
                 + "<script type='text/plain' src='/cdn-cgi/challenge-platform/fixture'></script>" + FORM;
-        json = "{\"days\":[{\"date\":\"2028-03-01\"}]}";
+        json = "{\"days\":[{\"date\":\"2028-03-01\",\"isAllowed\":true}]}";
         client = new PlaywrightAppointmentSiteClient(session,
                 url + "/private-path-fixture?phone=phone-fixture#fragment-fixture");
         var output = new ByteArrayOutputStream();

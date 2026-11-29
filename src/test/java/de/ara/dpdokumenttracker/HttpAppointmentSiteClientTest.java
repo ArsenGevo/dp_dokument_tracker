@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -81,8 +83,14 @@ class HttpAppointmentSiteClientTest {
             respond(
                     exchange,
                     200,
-                    "{\"days\":[{\"date\":\"2026-11-01\"},"
-                            + "{\"date\":\"2026-11-02\"}]}"
+                    """
+                    {"days":[{"date":"2026-11-02","isAllowed":true},
+                             {"date":"2026-11-03","isAllowed":false},
+                             {"date":"2026-11-04","isAllowed":null},
+                             {"date":"2026-11-05","isAllowed":"true"},
+                             {"date":"2026-11-06"},
+                             {"date":"2026-11-01","isAllowed":true}]}
+                    """
             );
         });
 
@@ -91,7 +99,7 @@ class HttpAppointmentSiteClientTest {
 
         assertEquals(AppointmentStatus.AVAILABLE, result.getStatus());
         assertEquals(
-                List.of("2026-11-01", "2026-11-02"),
+                List.of("2026-11-02", "2026-11-01"),
                 result.getAvailableDates()
         );
         assertEquals(html, result.getPageHtml());
@@ -108,6 +116,45 @@ class HttpAppointmentSiteClientTest {
         assertTrue(postBody.get().contains(
                 "name=\"csrf-token\"\r\n\r\n1"
         ));
+    }
+
+    @Test
+    void singleAllowedLeapDayIsAvailable() throws IOException {
+        var result = checkDays("{\"days\":[{\"date\":\"2028-02-29\",\"isAllowed\":true}]}");
+        assertEquals(AppointmentStatus.AVAILABLE, result.getStatus());
+        assertEquals(List.of("2028-02-29"), result.getAvailableDates());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"days\":[]}",
+            "{\"days\":[{\"date\":\"2026-11-01\",\"isAllowed\":false}]}",
+            "{\"days\":[],\"other\":{\"date\":\"2026-11-02\",\"isAllowed\":true}}"
+    })
+    void noAllowedDaysMeansFullyBooked(String body) throws IOException {
+        var result = checkDays(body);
+        assertEquals(AppointmentStatus.FULLY_BOOKED, result.getStatus());
+        assertEquals(List.of(), result.getAvailableDates());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"days\":[{\"date\":\"2026-11-01\",\"isAllowed\":true}]} trailing",
+            "{\"days\":[{\"date\":\"2026-02-29\",\"isAllowed\":true}]}",
+            "{\"days\":[{\"date\":\"2026-2-01\",\"isAllowed\":true}]}",
+            "{\"days\":{}}"
+    })
+    void malformedDaysResponseIsAnError(String body) throws IOException {
+        var result = checkDays(body);
+        assertEquals(AppointmentStatus.ERROR, result.getStatus());
+        assertEquals(List.of(), result.getAvailableDates());
+        assertEquals(bookingFormHtml(), result.getPageHtml());
+    }
+
+    private AvailabilityResult checkDays(String body) throws IOException {
+        startServer(exchange -> respond(exchange, 200,
+                "GET".equals(exchange.getRequestMethod()) ? bookingFormHtml() : body));
+        return newClient().checkAvailability();
     }
 
     @Test
